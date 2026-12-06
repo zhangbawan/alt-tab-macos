@@ -47,7 +47,6 @@ class ControlsTab {
     private static let shortcutEditorRightPadding = TableGroupView.padding
     private static var shortcutEditorWidth: CGFloat { SettingsWindow.contentWidth - shortcutSidebarWidth - 1 }
     static var shortcutEditorContentWidth: CGFloat { shortcutEditorWidth - shortcutEditorRightPadding }
-    private static let gestureSelectionIndex = -1
     private static let staticManagedShortcutPreferences = [
         "focusWindowShortcut", "previousWindowShortcut", "cancelShortcut", "searchShortcut",
         "closeWindowShortcut", "minDeminWindowShortcut", "toggleFullscreenWindowShortcut", "quitAppShortcut", "hideShowAppShortcut",
@@ -87,23 +86,12 @@ class ControlsTab {
     // MARK: - Editor + sidebar state
 
     private static var editor: ShortcutEditor!
-    private static var gestureEditorView: NSView?
-    private static var gestureEditorTabControl: NSSegmentedControl?
-    /// Outer container of the gesture editor — used by `ensureGesturePaneBuilt` to append a pane
-    /// to it the first time the user selects that segment. Kept weak via the static-let pattern
-    /// (cleared in `cleanup()`).
-    private static var gestureEditorContainer: NSStackView?
-    private static var gestureFilteringPane: FilteringPane?
-    private static var gestureAppearancePane: AppearancePane?
-    private static var gestureOrderingPane: OrderingPane?
     private static var selectedShortcutIndex = 0
     private static var shortcutRowsStackView: NSStackView?
     private static var shortcutRows = [SidebarListRow]()
-    private static var gestureSidebarRow: SidebarListRow?
     private static var shortcutCountButtons: NSSegmentedControl?
     private static var shortcutRowsScrollView: NSScrollView?
     private static var shortcutRowsScrollObserver: NSObjectProtocol?
-    private static var proLockObserver: NSObjectProtocol?
 
     // MARK: - Initialization / teardown
 
@@ -119,8 +107,6 @@ class ControlsTab {
         let shortcutEntry = editor.tabSegmentSearchableStringsEntry
         tabSegmentSearchableStrings[shortcutEntry.key] = shortcutEntry.perSegmentStrings
 
-        gestureEditorView = makeGestureEditor()
-
         let shortcutsView = makeShortcutsView()
         let additionalControlsButton = NSButton(title: NSLocalizedString("Additional controls", comment: "") + "…", target: self, action: #selector(showAdditionalControlsSettings))
         let shortcutsButton = NSButton(title: NSLocalizedString("Shortcuts when active", comment: "") + "…", target: self, action: #selector(showShortcutsSettings))
@@ -131,24 +117,12 @@ class ControlsTab {
         // their static `searchableStrings`, consulted through `SettingsSearchIndex`.
 
         refreshShortcutUi()
-        let initialBindIndex = (selectedShortcutIndex == gestureSelectionIndex) ? 0 : selectedShortcutIndex
-        editor.bind(toShortcut: initialBindIndex)
+        editor.bind(toShortcut: selectedShortcutIndex)
         (0..<Preferences.shortcutCount).forEach { initializeShortcutRecorderState($0) }
-
-        if proLockObserver == nil {
-            proLockObserver = NotificationCenter.default.addObserver(
-                forName: ProTransitionManager.proLockStateDidChangeNotification,
-                object: nil, queue: .main
-            ) { _ in
-                refreshShortcutUi()
-                editor?.refreshFromCurrentBind()
-            }
-        }
         return view
     }
 
     static func cleanup() {
-        NotificationCenter.default.removeObserver(&proLockObserver)
         NotificationCenter.default.removeObserver(&shortcutRowsScrollObserver)
         shortcutsWhenActiveSheet = nil
         additionalControlsSheet = nil
@@ -158,14 +132,7 @@ class ControlsTab {
         shortcutRows.removeAll()
         tabSegmentSearchableStrings.removeAll()
         editor = nil
-        gestureEditorView = nil
-        gestureEditorTabControl = nil
-        gestureEditorContainer = nil
-        gestureFilteringPane = nil
-        gestureAppearancePane = nil
-        gestureOrderingPane = nil
         shortcutRowsStackView = nil
-        gestureSidebarRow = nil
         shortcutCountButtons = nil
         shortcutRowsScrollView = nil
     }
@@ -178,8 +145,6 @@ class ControlsTab {
             applyActiveShortcutPreferences()
             (0..<Preferences.shortcutCount).forEach { initializeShortcutRecorderState($0) }
             refreshShortcutUi()
-        case "nextWindowGesture":
-            refreshGestureRow()
         case let k where isShortcutPreferenceKey(k):
             let i = Preferences.nameToIndex(k)
             if i < Preferences.shortcutCount {
@@ -230,26 +195,6 @@ class ControlsTab {
         editor?.showAppearanceSegment()
     }
 
-    // MARK: - Editor swap based on sidebar selection
-
-    private static func showEditor(forShortcut: Bool) {
-        editor?.view.isHidden = !forShortcut
-        gestureEditorView?.isHidden = forShortcut
-        if !forShortcut {
-            // The gesture editor's tabControl + pane visibility may have drifted out of sync
-            // while it was hidden (user switched tabs on the shortcut editor in the meantime).
-            // Resync from the shared `ShortcutEditor.selectedTabSegment` before showing it.
-            syncGestureEditorTabSegment()
-        }
-    }
-
-    private static func syncGestureEditorTabSegment() {
-        guard let tabControl = gestureEditorTabControl else { return }
-        let segment = ShortcutEditor.selectedTabSegment
-        tabControl.selectedSegment = segment
-        ensureGesturePaneBuilt(forSegment: segment)
-    }
-
     // MARK: - Sidebar + container view
 
     private static func makeShortcutsView() -> NSView {
@@ -260,9 +205,7 @@ class ControlsTab {
         let pane = NSView()
         pane.translatesAutoresizingMaskIntoConstraints = false
         pane.widthAnchor.constraint(equalToConstant: shortcutEditorWidth).isActive = true
-        var views: [NSView] = [editor.view]
-        if let gestureEditorView { views.append(gestureEditorView) }
-        let editorsStack = NSStackView(views: views)
+        let editorsStack = NSStackView(views: [editor.view])
         editorsStack.orientation = .vertical
         editorsStack.alignment = .leading
         editorsStack.spacing = 0
@@ -295,16 +238,8 @@ class ControlsTab {
         shortcutRowsScrollObserver = observeSidebarListScroll(rowsScrollView, replacing: shortcutRowsScrollObserver) {
             syncShortcutSidebarHoverState()
         }
-        let gestureSeparator = sidebarSeparatorView()
-        let gestureRow = SidebarListRow()
-        gestureRow.onClick = { _, _ in selectGesture() }
-        gestureRow.onMouseEntered = { _, view in setHoveredShortcutRow(view as? SidebarListRow) }
-        gestureRow.onMouseExited = { _, _ in setHoveredShortcutRow(nil) }
-        gestureSidebarRow = gestureRow
         listContainer.addSubview(shortcutsSection)
         shortcutsSection.addSubview(rowsScrollView)
-        shortcutsSection.addSubview(gestureSeparator)
-        shortcutsSection.addSubview(gestureRow)
         let plus = NSImage.fromSymbol(.plus, pointSize: 11)
         let minus = NSImage.fromSymbol(.minus, pointSize: 11)
         let countButtons = NSSegmentedControl(images: [plus, minus], trackingMode: .momentary, target: self, action: #selector(updateShortcutCount(_:)))
@@ -331,136 +266,19 @@ class ControlsTab {
             rowsScrollView.topAnchor.constraint(equalTo: shortcutsSection.topAnchor),
             rowsScrollView.leadingAnchor.constraint(equalTo: shortcutsSection.leadingAnchor),
             rowsScrollView.trailingAnchor.constraint(equalTo: shortcutsSection.trailingAnchor),
-            rowsScrollView.bottomAnchor.constraint(equalTo: gestureSeparator.topAnchor),
-            gestureSeparator.leadingAnchor.constraint(equalTo: shortcutsSection.leadingAnchor),
-            gestureSeparator.trailingAnchor.constraint(equalTo: shortcutsSection.trailingAnchor),
-            gestureSeparator.heightAnchor.constraint(equalToConstant: TableGroupView.borderWidth),
-            gestureSeparator.bottomAnchor.constraint(equalTo: gestureRow.topAnchor),
-            gestureRow.leadingAnchor.constraint(equalTo: shortcutsSection.leadingAnchor),
-            gestureRow.trailingAnchor.constraint(equalTo: shortcutsSection.trailingAnchor),
-            gestureRow.heightAnchor.constraint(equalToConstant: sidebarRowHeight),
-            gestureRow.bottomAnchor.constraint(equalTo: shortcutsSection.bottomAnchor),
+            rowsScrollView.bottomAnchor.constraint(equalTo: shortcutsSection.bottomAnchor),
             buttonsRow.leadingAnchor.constraint(equalTo: listContainer.leadingAnchor, constant: sidebarHorizontalPadding),
             buttonsRow.trailingAnchor.constraint(lessThanOrEqualTo: listContainer.trailingAnchor, constant: -sidebarHorizontalPadding),
             buttonsRow.bottomAnchor.constraint(equalTo: listContainer.bottomAnchor, constant: -TableGroupView.padding),
         ])
-        refreshGestureRow()
         return sidebar
-    }
-
-    // MARK: - Gesture editor
-
-    /// Fixed-bind editor for the gesture. Same shape as the shortcut editor (Filtering /
-    /// Appearance / Ordering panes), but with a single dropdown for the gesture trigger and bound
-    /// permanently to `Preferences.gestureIndex`. Built once, never rebinds.
-    private static func makeGestureEditor() -> NSView {
-        let message = NSLocalizedString("You may need to disable some conflicting system gestures", comment: "")
-        let openTrackpad = NSButton(title: NSLocalizedString("Open Trackpad Settings…", comment: ""), target: self, action: #selector(openSystemGestures(_:)))
-        let infoBtn = LabelAndControl.makeInfoButton(searchableTooltipTexts: [message], onMouseEntered: { event, view in
-            Popover.shared.show(event: event, positioningView: view, message: message, extraView: openTrackpad)
-        })
-        let gestureDropdown = LabelAndControl.makeDropdown("nextWindowGesture", GesturePreference.allCases)
-        let triggerContent = NSStackView()
-        triggerContent.orientation = .horizontal
-        triggerContent.alignment = .centerY
-        triggerContent.setViews([gestureDropdown], in: .trailing)
-        triggerContent.setViews([infoBtn], in: .leading)
-        triggerContent.heightAnchor.constraint(equalToConstant: ShortcutEditor.triggerRowContentHeight).isActive = true
-
-        let width = shortcutEditorContentWidth
-        let triggerTable = TableGroupView(width: width)
-        triggerTable.addRow(TableGroupView.Row(leftTitle: ShortcutEditor.triggerLabel, rightViews: [triggerContent]))
-
-        // Section-level search registration: every pane's static strings go into the active
-        // SettingsSearchIndex even though we haven't built the panes yet. This keeps the
-        // Exceptions section searchable for pane content before the user has ever opened the
-        // gesture editor.
-        SettingsSearchIndex.registerStrings(FilteringPane.searchableStrings)
-        SettingsSearchIndex.registerStrings(AppearancePane.searchableStrings)
-        SettingsSearchIndex.registerStrings(OrderingPane.searchableStrings)
-
-        let labels = [
-            ShortcutEditor.tabLabelFiltering,
-            ShortcutEditor.tabLabelAppearance,
-            ShortcutEditor.tabLabelOrdering,
-        ]
-        let tabControl = NSSegmentedControl(labels: labels, trackingMode: .selectOne, target: nil, action: nil)
-        tabControl.selectedSegment = ShortcutEditor.selectedTabSegment
-        tabControl.widthAnchor.constraint(equalToConstant: width).isActive = true
-        let segmentWidth = width / CGFloat(labels.count)
-        for i in 0..<labels.count { tabControl.setWidth(segmentWidth, forSegment: i) }
-        tabControl.onAction = { [weak tabControl] _ in
-            guard let tabControl else { return }
-            let seg = tabControl.selectedSegment
-            ShortcutEditor.selectedTabSegment = seg
-            ensureGesturePaneBuilt(forSegment: seg)
-            // Keep the shortcut editor's tab in sync — the user expects sidebar navigation
-            // between shortcuts/gesture to preserve their tab choice.
-            editor?.applySelectedSegment(seg)
-        }
-        tabSegmentSearchableStrings[ObjectIdentifier(tabControl)] = [
-            FilteringPane.searchableStrings,
-            AppearancePane.searchableStrings,
-            OrderingPane.searchableStrings,
-        ]
-        gestureEditorTabControl = tabControl
-
-        // No `contentMinHeight` constraint here — the gesture editor sizes itself naturally —
-        // so we can use plain `addArrangedSubview` without the gravity-area workarounds that
-        // `ShortcutEditor` needs for its min-height constraint.
-        let container = NSStackView()
-        container.orientation = .vertical
-        container.alignment = .leading
-        container.spacing = TableGroupSetView.tableGroupSpacing
-        container.addArrangedSubview(triggerTable)
-        container.addArrangedSubview(tabControl)
-        container.setCustomSpacing(10, after: triggerTable)
-        gestureEditorContainer = container
-
-        // Build the initially-selected pane so the editor isn't empty when first shown.
-        ensureGesturePaneBuilt(forSegment: ShortcutEditor.selectedTabSegment)
-        return container
-    }
-
-    private static func ensureGesturePaneBuilt(forSegment segment: Int) {
-        let width = shortcutEditorContentWidth
-        switch segment {
-        case 0:
-            if gestureFilteringPane == nil {
-                let pane = FilteringPane(width: width)
-                pane.bind(toShortcut: Preferences.gestureIndex)
-                gestureEditorContainer?.addArrangedSubview(pane.view)
-                gestureFilteringPane = pane
-            }
-        case 1:
-            if gestureAppearancePane == nil {
-                let pane = AppearancePane(width: width)
-                pane.bind(toShortcut: Preferences.gestureIndex)
-                gestureEditorContainer?.addArrangedSubview(pane.view)
-                gestureAppearancePane = pane
-            }
-        case 2:
-            if gestureOrderingPane == nil {
-                let pane = OrderingPane(width: width)
-                pane.bind(toShortcut: Preferences.gestureIndex)
-                gestureEditorContainer?.addArrangedSubview(pane.view)
-                gestureOrderingPane = pane
-            }
-        default: break
-        }
-        gestureFilteringPane?.view.isHidden = segment != 0
-        gestureAppearancePane?.view.isHidden = segment != 1
-        gestureOrderingPane?.view.isHidden = segment != 2
     }
 
     // MARK: - Selection
 
     private static func refreshShortcutUi() {
-        if selectedShortcutIndex != gestureSelectionIndex {
-            selectedShortcutIndex = max(0, min(selectedShortcutIndex, Preferences.shortcutCount - 1))
-        }
+        selectedShortcutIndex = max(0, min(selectedShortcutIndex, Preferences.shortcutCount - 1))
         refreshShortcutRows()
-        refreshGestureRow()
         refreshShortcutSelection()
         refreshShortcutCountButtons()
     }
@@ -484,8 +302,7 @@ class ControlsTab {
         for index in 0..<count {
             let row = shortcutRows[index]
             row.setContent(shortcutTitle(index), shortcutSummary(index))
-            row.setSelected(index == selectedShortcutIndex && selectedShortcutIndex != gestureSelectionIndex)
-            row.setProBadge(index >= 1)
+            row.setSelected(index == selectedShortcutIndex)
             rows.addArrangedSubview(row)
             // Re-create the row↔stack width constraint each layout: AppKit drops it when the row is
             // removed from the stack by `clearArrangedSubviews`. The row's height constraint is
@@ -519,18 +336,12 @@ class ControlsTab {
 
     private static func refreshShortcutSelection() {
         shortcutRows.enumerated().forEach { $1.setSelected($0 == selectedShortcutIndex) }
-        gestureSidebarRow?.setSelected(selectedShortcutIndex == gestureSelectionIndex)
-        if selectedShortcutIndex == gestureSelectionIndex {
-            showEditor(forShortcut: false)
-        } else {
-            editor?.bind(toShortcut: selectedShortcutIndex)
-            showEditor(forShortcut: true)
-        }
+        editor?.bind(toShortcut: selectedShortcutIndex)
     }
 
     private static func refreshShortcutCountButtons() {
         shortcutCountButtons?.setEnabled(Preferences.shortcutCount < Preferences.maxShortcutCount, forSegment: 0)
-        shortcutCountButtons?.setEnabled(Preferences.shortcutCount > Preferences.minShortcutCount && selectedShortcutIndex != gestureSelectionIndex, forSegment: 1)
+        shortcutCountButtons?.setEnabled(Preferences.shortcutCount > Preferences.minShortcutCount, forSegment: 1)
     }
 
     private static func selectShortcut(_ index: Int) {
@@ -540,18 +351,12 @@ class ControlsTab {
         refreshShortcutCountButtons()
     }
 
-    private static func selectGesture() {
-        selectedShortcutIndex = gestureSelectionIndex
-        refreshShortcutSelection()
-        refreshShortcutCountButtons()
-    }
-
     @objc private static func updateShortcutCount(_ sender: NSSegmentedControl) {
         let segment = sender.selectedSegment
         sender.selectedSegment = -1
         if segment == 0 {
             addShortcutSlot()
-        } else if segment == 1 && selectedShortcutIndex != gestureSelectionIndex {
+        } else if segment == 1 {
             removeShortcutSlot()
         }
     }
@@ -559,10 +364,6 @@ class ControlsTab {
     private static func addShortcutSlot() {
         let currentCount = Preferences.shortcutCount
         guard currentCount < Preferences.maxShortcutCount else { return }
-        if currentCount >= 1 && LicenseManager.shared.isProLocked {
-            UpgradeTab.navigateToUpgradeTab(for: .shortcuts)
-            return
-        }
         resetShortcutPreferences(currentCount)
         setAddedShortcutTriggerDefaults(currentCount)
         selectedShortcutIndex = currentCount
@@ -572,7 +373,7 @@ class ControlsTab {
 
     private static func removeShortcutSlot() {
         let currentCount = Preferences.shortcutCount
-        guard currentCount > Preferences.minShortcutCount, selectedShortcutIndex != gestureSelectionIndex else { return }
+        guard currentCount > Preferences.minShortcutCount else { return }
         let removedIndex = min(selectedShortcutIndex, currentCount - 1)
         if removedIndex < currentCount - 1 {
             for index in removedIndex..<(currentCount - 1) {
@@ -631,34 +432,14 @@ class ControlsTab {
         shortcutRows[index].setContent(shortcutTitle(index), shortcutSummary(index))
     }
 
-    private static func gestureTitle() -> String { NSLocalizedString("Gesture", comment: "") }
-    private static func gestureSummary() -> String { Preferences.nextWindowGesture.localizedString }
-
-    private static func refreshGestureRow() {
-        guard let gestureSidebarRow else { return }
-        gestureSidebarRow.setContent(gestureTitle(), gestureSummary())
-        gestureSidebarRow.setSelected(selectedShortcutIndex == gestureSelectionIndex)
-    }
-
-    /// Register the current sidebar rows (the shortcut rows + the persistent gesture row) into the
-    /// active search-index builder. Invoked by `SettingsWindow.refreshSectionSearchContent("controls")`
-    /// inside a fresh `indexed { }` scope — at build time and after every `refreshShortcutRows`. The
-    /// rows can't self-register at creation because they're (re)built outside the build scope; this
-    /// is the single place that publishes them, so a "sho" query lights up "Shortcut 1"/"Shortcut 2"
-    /// and "Gesture". Targets read the labels' `stringValue` live, so in-place content edits don't
-    /// need re-registration.
     static func registerSidebarRowsSearchContent() {
         shortcutRows.forEach { $0.registerSearchContent() }
-        gestureSidebarRow?.registerSearchContent()
     }
 
     // MARK: - Hover state
 
     private static func setHoveredShortcutRow(_ row: SidebarListRow?) {
         shortcutRows.forEach { $0.setHovered($0 === row) }
-        if let gestureSidebarRow {
-            gestureSidebarRow.setHovered(gestureSidebarRow === row)
-        }
     }
 
     private static func syncShortcutSidebarHoverState() {
@@ -1022,11 +803,6 @@ class ControlsTab {
         }
     }
 
-    // periphery:ignore:parameters sender - NSButton target/action signature
-    @objc private static func openSystemGestures(_ sender: NSButton) {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension")!)
-    }
-
     // MARK: - Recorder lifecycle
 
     private static func initializeShortcutRecorderState(_ index: Int) {
@@ -1050,17 +826,3 @@ class ControlsTab {
         }
     }
 }
-
-#if DEBUG
-extension ControlsTab {
-    /// For `QaSurfaces`: the first shortcut or the gesture, open on one of the editor's three segments.
-    static func qaSelect(gesture: Bool, segment: Int) {
-        editor?.applySelectedSegment(segment)
-        gesture ? selectGesture() : selectShortcut(0)
-    }
-
-    static func qaClearHover() {
-        setHoveredShortcutRow(nil)
-    }
-}
-#endif

@@ -1,10 +1,8 @@
 import Cocoa
 import Darwin
 import ShortcutRecorder
-import AppCenterCrashes
-import Sparkle
 
-class App: AppCenterApplication {
+class App: NSApplication {
     /// Held for the process lifetime. `static let` is lazy, so `init` has to touch it or App Nap is never
     /// disabled.
     private static let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
@@ -22,22 +20,12 @@ class App: AppCenterApplication {
     }()
 
     override class var shared: App { super.shared as! App }
-    static var supportProjectAction: Selector { #selector(App.supportProject) }
-    static var upgradeToProAction: Selector { #selector(App.upgradeToPro) }
-    static var openAccountAction: Selector { #selector(App.openAccount) }
     static var isTerminating = false
     private static var isVeryFirstSummon = true
     /// How long the panel waits for the launch inventory when the very first summon arrives before it
     /// (`showUiOrCycleSelection`). One inventory lands ~280ms after it is asked for, measured.
     private static let launchInventoryGraceInMs = 400
     private static var pendingShowSettingsWindow = false
-    private static var firstLaunchSettingsObserver: NSObjectProtocol?
-    /// Written once and never read: AppCenter holds its delegate weakly, so this is the strong reference
-    /// that keeps the crash handler alive for the process lifetime.
-    // periphery:ignore
-    private static var appCenterDelegate: AppCenterCrash?
-    static var sparkleDelegate: SparkleDelegate?
-    static var updaterController: SPUStandardUpdaterController?
     private static var delayedDisplayWork: DispatchWorkItem?
 
     override init() {
@@ -63,12 +51,7 @@ class App: AppCenterApplication {
         // we use -n to open a new instance, to avoid calling applicationShouldHandleReopen
         // we use Bundle.main.bundlePath in case of multiple AltTab versions on the machine
         printStackTrace()
-        // A successor can register its command port before this process finishes terminating.
-        CliEvents.stop()
-        var arguments = ["-n", Bundle.main.bundlePath]
-        #if DEBUG
-        if QaLifecycle.enabled { arguments += ["--args"] + QaLifecycle.restartArguments }
-        #endif
+        let arguments = ["-n", Bundle.main.bundlePath]
         Process.launchedProcess(launchPath: "/usr/bin/open", arguments: arguments)
         App.shared.terminate(nil)
     }
@@ -106,11 +89,7 @@ class App: AppCenterApplication {
     /// Reset session state now; AppKit cleanup waits until the panel has given the keyboard back.
     private static func endHideUi(didSwitchWindow: Bool = false) {
         MainThreadStall.step()
-        UsageStats.resetSession()
         ContextMenuEvents.toggle(false)
-        TrackpadEvents.reset()
-        ProTransitionManager.shared.onSwitcherDismissed(didSwitchWindow: didSwitchWindow)
-        OnboardingPopover.switcherWasDismissed()
         TilesPanel.shared.whenOrderedOut(finishHideUi)
     }
 
@@ -124,7 +103,6 @@ class App: AppCenterApplication {
         CursorEvents.toggle(false)
         Tooltips.hideAll()
         MainMenu.toggle(true)
-        ProTransitionManager.shared.refreshAfterSwitcherDismissal()
     }
 
     /// we don't want another window to become key when the TilesPanel is hidden
@@ -138,41 +116,13 @@ class App: AppCenterApplication {
         guard SwitcherSession.isActive else { return } // already hidden
         if Preferences.mouseHoverEnabled { CursorEvents.applyPendingHover() }
         let selectedWindow = Windows.selectedWindow()
-        #if DEBUG
-        CliServer.recordSelectionCommit(selectedWindow?.cgWindowId)
-        #endif
         Logger.info { selectedWindow?.debugId }
         focusSelectedWindow(selectedWindow)
-    }
-
-    @objc static func checkForUpdatesNow(_ sender: NSMenuItem) {
-        GeneralTab.checkForUpdatesNow(sender)
     }
 
     // periphery:ignore:parameters sender - NSMenuItem target/action signature
     @objc static func checkPermissions(_ sender: NSMenuItem) {
         showPermissionsWindow()
-    }
-
-    @objc static func supportProject() {
-        NSWorkspace.shared.open(URL(string: Endpoints.supportUrl)!)
-    }
-
-    @objc static func upgradeToPro() {
-        ProTransitionManager.openCheckout(from: .menubar)
-    }
-
-    @objc static func openAccount() {
-        UpgradeTab.openAccountPage()
-    }
-
-    @objc static func showFeedbackPanel() {
-        let wasFresh = FeedbackWindow.shared == nil
-        initializeFeedbackWindowIfNeeded()
-        // Fresh init already runs reset(); skip the redundant second call so we don't
-        // double-fire the Sparkle preflight on the first ever open.
-        if !wasFresh { FeedbackWindow.shared?.reset() }
-        showSecondaryWindow(FeedbackWindow.shared!)
     }
 
     @objc static func showDebugLogsWindow() {
@@ -201,8 +151,6 @@ class App: AppCenterApplication {
 
     static func showSecondaryWindow(_ window: NSWindow) {
         DismissalInput.cancel()
-        ProPromptHost.windowPresentation.cancel()
-        ProPromptPopover.cancelPendingPresentations()
         NSScreen.updatePreferred()
         App.shared.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -226,10 +174,6 @@ class App: AppCenterApplication {
         if AboutWindow.shared == nil { _ = AboutWindow() }
     }
 
-    private static func initializeFeedbackWindowIfNeeded() {
-        if FeedbackWindow.shared == nil { _ = FeedbackWindow() }
-    }
-
     private static func initializeDebugLogsWindowIfNeeded() {
         if DebugLogsWindow.shared == nil { _ = DebugLogsWindow() }
     }
@@ -238,58 +182,8 @@ class App: AppCenterApplication {
         if PermissionsWindow.shared == nil { _ = PermissionsWindow() }
     }
 
-    /// A new user's unfinished first launch resumes the onboarding popover. The popover leads
-    /// into Settings once the shortcut was used; regranting permissions alone does not replay it.
-    #if DEBUG
-    static func replayFirstLaunchForQa() {
-        endFirstLaunchWithPopoverOrSettings()
-        ProTransitionManager.shared.onAppLaunchComplete()
-    }
-    #endif
-
-    private static func endFirstLaunchWithPopoverOrSettings() {
-        let isNewUsersFirstLaunch = !Preferences.settingsWindowShownOnFirstLaunch && ProTransitionState.isFreshInstall
-        let announcesTrial = willShowDay1WelcomeOnAppLaunch()
-        guard isNewUsersFirstLaunch,
-              OnboardingPopover.show(announcesTrial: announcesTrial) else {
-            showSettingsWindowOnFirstLaunchIfNeeded()
-            return
-        }
-        ProTransitionManager.shared.state.onboardingInProgress = true
-    }
-
-    @discardableResult
-    private static func showSettingsWindowOnFirstLaunchIfNeeded() -> Bool {
-        guard !Preferences.settingsWindowShownOnFirstLaunch else { return false }
-        // If the Day1 Welcome window will be shown on this launch, wait for the user to close it
-        // before showing Settings — otherwise both windows appear stacked.
-        if willShowDay1WelcomeOnAppLaunch() {
-            deferFirstLaunchSettingsUntilDay1WelcomeCloses()
-        } else {
-            showAndCenterSettingsWindowOnFirstLaunch()
-        }
-        return true
-    }
-
-    /// Mirrors the conditions under which `ProTransitionScheduler.computeNextFireDate()` returns
-    /// "now" for the Welcome prompt. Kept narrow on purpose: the other Day-X prompts are gated by
-    /// trial age and don't fire on the very first launch.
-    private static func willShowDay1WelcomeOnAppLaunch() -> Bool {
-        guard case .trial = LicenseManager.shared.state else { return false }
-        return !ProTransitionManager.shared.hasSeenWelcome
-    }
-
-    private static func deferFirstLaunchSettingsUntilDay1WelcomeCloses() {
-        NotificationCenter.default.removeObserver(&firstLaunchSettingsObserver)
-        firstLaunchSettingsObserver = NotificationCenter.default.addObserver(
-            forName: NSPopover.didCloseNotification, object: nil, queue: .main) { notification in
-            guard Day1WelcomeLetterPopover.owns(notification.object) else { return }
-            NotificationCenter.default.removeObserver(&firstLaunchSettingsObserver)
-            DispatchQueue.main.async { showAndCenterSettingsWindowOnFirstLaunch() }
-        }
-    }
-
-    private static func showAndCenterSettingsWindowOnFirstLaunch() {
+    private static func showSettingsWindowOnFirstLaunchIfNeeded() {
+        guard !Preferences.settingsWindowShownOnFirstLaunch else { return }
         showAndCenterSettingsWindow()
         Preferences.markSettingsWindowShownOnFirstLaunch()
     }
@@ -320,7 +214,6 @@ class App: AppCenterApplication {
     }
 
     static func cycleSelection(_ direction: Direction, allowWrap: Bool = true) {
-        SwitcherSession.current?.searchDiscovery.lastNavigationAt = ProcessInfo.processInfo.systemUptime
         if direction == .up || direction == .down {
             Windows.navigateVertically(down: direction == .down, allowWrap: allowWrap)
         } else {
@@ -420,7 +313,6 @@ class App: AppCenterApplication {
         guard !StartupRecovery.isRecovering else { return }
         MainThreadStall.step()
         if !SwitcherSession.isActive { DismissalInput.cancel() }
-        OnboardingPopover.switcherWasSummoned()
         let session = SwitcherSession.current ?? {
             let new = SwitcherSession()
             // The window set as it stood at the press. Only something ABSENT from it can be a newcomer that
@@ -432,7 +324,6 @@ class App: AppCenterApplication {
         }()
         session.forceDoNothingOnRelease = forceDoNothingOnRelease_
         Logger.debug { "isFirstSummon:\(session.isFirstSummon) shortcutIndex:\(shortcutIndex)" }
-        UsageStats.recordTrigger(shortcutIndex)
         if session.isFirstSummon || shortcutIndex != session.shortcutIndex {
             delayedDisplayWork?.cancel()
             delayedDisplayWork = nil
@@ -442,7 +333,6 @@ class App: AppCenterApplication {
                 Windows.endStartupOrderSeeding()
                 isVeryFirstSummon = false
             }
-            if !session.isFirstSummon { SearchDiscoveryHint.shared.cancel() }
             session.isFirstSummon = false
             session.shortcutIndex = shortcutIndex
             session.gridIsPresented = false
@@ -457,7 +347,6 @@ class App: AppCenterApplication {
             Windows.setInitialSelectedAndHoveredWindowIndex()
             // A second shortcut can change the appearance while the panel is still ordered front.
             TilesPanel.shared.alphaValue = 0
-            ProTransitionManager.shared.onSwitcherShown()
             // Discovery lands one window at a time: a nonempty list can still omit the front app. C-01
             // caught TextEdit arriving 13ms before Finder and bypassing the empty-list grace. Wait for a
             // pending inventory too, capped so an unavailable app cannot hold the first summon forever.
@@ -608,54 +497,20 @@ class App: AppCenterApplication {
         }
         CursorEvents.observe()
         guard !StartupRecovery.isRecovering else { return }
-        TrackpadEvents.observe()
-        guard !StartupRecovery.isRecovering else { return }
         // With the other taps, not with `WindowServerEvents`: it needs Accessibility (`tapCreate` returns nil
         // without it) and the input-devices runloop, neither of which exists before this point.
         WindowAttentionEvents.observe()
         // Needs the AX runloop `BackgroundWork.start()` created, so it cannot go with the launch-time setup.
         AxObserverRegistry.shared.startRecoveryTicks()
-        CliEvents.observe()
-        App.sparkleDelegate = SparkleDelegate()
-        App.updaterController = SPUStandardUpdaterController(
-            startingUpdater: false,
-            updaterDelegate: App.sparkleDelegate!,
-            userDriverDelegate: nil)
-        #if DEBUG
-        if !Preferences.qaPristine && !QaLifecycle.enabled {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { App.updaterController?.startUpdater() }
-        }
-        #else
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { App.updaterController?.startUpdater() }
-        #endif
         PreferencesEvents.initialize()
         #if DEBUG
         BenchmarkRunner.startIfNeeded()
         #endif
-        LicenseManager.shared.onAppBecameUsable(accessibility: AccessibilityPermission.status,
-                                               screenRecording: ScreenRecordingPermission.status)
-        endFirstLaunchWithPopoverOrSettings()
+        showSettingsWindowOnFirstLaunchIfNeeded()
         if pendingShowSettingsWindow {
             pendingShowSettingsWindow = false
             showSettingsWindow()
         }
-        #if DEBUG
-        if !QAMenu.suppressed {
-            QAMenu.shared = QAMenu()
-            QAMenu.shared?.orderFront(nil)
-            if QAMenu.openSettingsOnLaunch { App.showSettingsWindow() }
-            if QAMenu.graphEnabled { DebugMenu.setEnabled(true) }
-        }
-        #endif
-        SearchDiscoveryHint.shared.initialize()
-        UsageStats.prune()
-        // Created now rather than on the first prompt: its observers cancel prompts queued before that.
-        let promptHost = ProPromptHost.shared
-        ProTransitionManager.shared.onAction = { promptHost.dispatch($0) }
-        ProTransitionManager.shared.onAppLaunchComplete(didUpdate: PreferencesMigrations.didUpdate)
-        #if DEBUG
-        if QaLifecycle.enabled { QaLifecycle.finishedLaunching = true; QaLifecycle.launchCount += 1 }
-        #endif
         StartupRecovery.becameReady()
         Logger.info { "Finished launching AltTab" }
     }
@@ -663,7 +518,6 @@ class App: AppCenterApplication {
 
 extension App: NSApplicationDelegate {
     func applicationDidFinishLaunching(_ aNotification: Notification) {
-        App.appCenterDelegate = AppCenterCrash()
         App.shared.disableRelaunchOnLogin()
         Logger.initialize()
         MainThreadStall.observe()
@@ -671,102 +525,15 @@ extension App: NSApplicationDelegate {
         MainThreadWatchdog.start()
         #endif
         Logger.info { "Launching AltTab \(App.version)" }
-        // Create the background queues first, before anything that can pump the main run loop re-entrantly
-        // (the "move to /Applications" modal below, the WindowServer tap's discovery). Window.init reads
-        // BackgroundWork.screenshotsQueue (an implicitly-unwrapped optional) via Application.fetchAppIcon, so
-        // if a queued discovery block drains re-entrantly before this runs, it traps on the nil queue (#5819).
-        // preStart just allocates queues and depends on nothing, so it's safe at the very top.
         BackgroundWork.preStart()
-        #if DEBUG
-        if QaLifecycle.enabled {
-            BackgroundWork.cliEventsThread = BackgroundWork.BackgroundThreadWithRunLoop("cliMessages", .userInteractive)
-            CliEvents.observe()
-        }
-        #endif
-        // Same reasoning as the queues above: a preference the user never changed lives only in the
-        // registration domain, so reading one before `registerDefaults()` traps on the force-unwrap in
-        // `CachedUserDefaults.getThenConvertOrReset`. The "move to /Applications" modal below drains the
-        // main queue, and the crash-report attachment delegate hops to main there to build the debug
-        // profile, which reads `showOnScreen` / `appearanceStyle`. Migrations must keep running before
-        // `registerDefaults()` (they read raw plist values), which `initialize()` already guarantees.
-        // This only touches UserDefaults + TIS (main-thread), so it depends on nothing below.
         Preferences.initialize()
-        // Handle the "move to /Applications" prompt before anything else sets up the model. It runs a modal
-        // alert (and may relaunch + exit), both of which pump the main run loop, so it must come before the
-        // WindowServer tap below: otherwise the tap's queued window discovery drains re-entrantly during the
-        // modal and builds a Window while the model is half-built. A translocated instance the user moves
-        // relaunches from /Applications, so the setup we skip by returning here early is thrown away anyway.
         #if DEBUG
         UserDefaults.standard.set(true, forKey: "NSConstraintBasedLayoutVisualizeMutuallyExclusiveConstraints")
-        #else
-        MoveToApplicationsFolder.promptIfNeeded()
         #endif
-        // after the prompt, which may copy this bundle elsewhere and relaunch from there
-        StapledTicket.parkInBackground()
-        // The WindowServer event tap is CGS-only (needs no Accessibility, no Preferences, no model), so
-        // install it before licensing / the permission gate. The skeleton is then available immediately and
-        // independent of whether the user has granted AX.
         WindowServerEvents.observe()
         AXUIElement.setGlobalTimeout()
         PreferencesPersistenceCheck.runInBackground()
-        LicenseManager.shared.onActivationSucceeded = {
-            DispatchQueue.main.async { ProActivationPopover.show() }
-        }
-        LicenseManager.shared.onBeforeProUnlock = {
-            if !LicenseManager.shared.isMocked { ProTransitionManager.shared.onProUnlocked() }
-        }
-        LicenseManager.shared.onStateChanged = { state in
-            Menubar.refreshLicenseMenuItems()
-            if !LicenseManager.shared.isMocked {
-                syncLicenseCookie(state: state)
-                ProTransitionManager.shared.onLicenseStateChanged()
-            }
-            UpgradeTab.refreshStatus()
-            SettingsWindow.shared?.refreshUpgradeButton()
-            App.resetPreferencesDependentComponents()
-            // `isProLocked` reads from state, so a state change implicitly changes the lock.
-            // Notify UI observers so Settings rows repaint their ghost/pro-locked styling.
-            NotificationCenter.default.post(name: ProTransitionManager.proLockStateDidChangeNotification, object: nil)
-        }
-        #if DEBUG
-        // The QA launch never initializes persisted licensing: its in-memory state must neither read nor
-        // alter the real license, and it must not schedule a revalidation that can later replace the mock.
-        if CommandLine.arguments.contains("--mock-pro") {
-            LicenseManager.shared.mockProUser()
-        } else {
-            LicenseManager.shared.initialize()
-        }
-        #else
-        LicenseManager.shared.initialize()
-        #endif
         SystemPermissions.ensurePermissionsAreGranted()
-    }
-
-    func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls {
-            if url.scheme == App.bundleIdentifier {
-                handleCustomUrl(url)
-            }
-        }
-    }
-
-    private func handleCustomUrl(_ url: URL) {
-        guard url.host == "activate",
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let licenseKey = components.queryItems?.first(where: { $0.name == "license_key" })?.value,
-              !licenseKey.isEmpty else {
-            return
-        }
-        UpgradeTab.showAutoActivating()
-        LicenseManager.shared.activate(licenseKey) { result in
-            switch result {
-            case .success:
-                UpgradeTab.showAutoActivationSuccess()
-                App.resetPreferencesDependentComponents()
-            case .failure:
-                UpgradeTab.showAutoActivationFailed(licenseKey)
-            }
-        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -777,14 +544,11 @@ extension App: NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // symbolic hotkeys state persist after the app is quit; we restore this shortcut before quitting
         setNativeCommandTabEnabled(true)
-        // usage counters are appended in memory and written back on a debounce; land the pending ones
-        UsageStats.flushNow()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Logger.info { "" }
         makeSureAllCapturesAreFinished()
-        StapledTicket.restoreBeforeExit()
         return .terminateNow
     }
 }

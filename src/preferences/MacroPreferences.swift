@@ -22,32 +22,6 @@ enum MenubarIconPreference: CaseIterable, MacroPreference {
     }
 }
 
-enum GesturePreference: CaseIterable, MacroPreference {
-    case disabled
-    case threeFingerHorizontalSwipe
-    case threeFingerVerticalSwipe
-    case fourFingerHorizontalSwipe
-    case fourFingerVerticalSwipe
-
-    var localizedString: LocalizedString {
-        switch self {
-            case .disabled: return NSLocalizedString("Disabled", comment: "")
-            case .threeFingerHorizontalSwipe: return NSLocalizedString("3-finger Horizontal Swipe", comment: "")
-            case .threeFingerVerticalSwipe: return NSLocalizedString("3-finger Vertical Swipe", comment: "")
-            case .fourFingerHorizontalSwipe: return NSLocalizedString("4-finger Horizontal Swipe", comment: "")
-            case .fourFingerVerticalSwipe: return NSLocalizedString("4-finger Vertical Swipe", comment: "")
-        }
-    }
-
-    func isHorizontal() -> Bool {
-        return self == .threeFingerHorizontalSwipe || self == .fourFingerHorizontalSwipe
-    }
-
-    func isThreeFinger() -> Bool {
-        return self == .threeFingerHorizontalSwipe || self == .threeFingerVerticalSwipe
-    }
-}
-
 enum LanguagePreference: CaseIterable, MacroPreference {
     case systemDefault
     case indonesian
@@ -371,34 +345,6 @@ enum AppearanceThemePreference: CaseIterable, SfSymbolMacroPreference {
             case .light: return .sunMax
             case .dark: return .moonFill
             case .system: return .laptopcomputer
-        }
-    }
-}
-
-enum UpdatePolicyPreference: CaseIterable, MacroPreference {
-    case manual
-    case autoCheck
-    case autoInstall
-
-    var localizedString: LocalizedString {
-        switch self {
-            case .manual: return NSLocalizedString("Don’t check for updates periodically", comment: "")
-            case .autoCheck: return NSLocalizedString("Check for updates periodically", comment: "")
-            case .autoInstall: return NSLocalizedString("Auto-install updates periodically", comment: "")
-        }
-    }
-}
-
-enum CrashPolicyPreference: CaseIterable, MacroPreference {
-    case never
-    case ask
-    case always
-
-    var localizedString: LocalizedString {
-        switch self {
-            case .never: return NSLocalizedString("Never send crash reports", comment: "")
-            case .ask: return NSLocalizedString("Ask whether to send crash reports", comment: "")
-            case .always: return NSLocalizedString("Always send crash reports", comment: "")
         }
     }
 }

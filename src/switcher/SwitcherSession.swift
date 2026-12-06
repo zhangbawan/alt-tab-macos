@@ -20,7 +20,6 @@ final class SwitcherSession {
     var shortcutIndex: Int = 0 {
         didSet { if oldValue != shortcutIndex && Self.current === self { ModifierReleaseLog.trackWindowCommands(in: self) } }
     }
-    let searchDiscovery = SearchDiscoveryPolicy.Opportunity()
     var isFirstSummon: Bool = true
     var forceDoNothingOnRelease: Bool = false {
         didSet { if oldValue != forceDoNothingOnRelease && Self.current === self { ModifierReleaseLog.trackWindowCommands(in: self) } }
@@ -73,7 +72,6 @@ final class SwitcherSession {
         switch source {
         case .pointer(let selects):
             userPickedSelection = true
-            searchDiscovery.lastNavigationAt = ProcessInfo.processInfo.systemUptime
             hoveredIndex = index
             hoveredTarget = id
             canSelect = selects
@@ -126,7 +124,6 @@ final class SwitcherSession {
     var removalFallback: SelectionRemovalFallback?
 
     func performUserSelection(_ update: () -> Void) {
-        searchDiscovery.lastNavigationAt = ProcessInfo.processInfo.systemUptime
         userPickedSelection = true
         update()
     }

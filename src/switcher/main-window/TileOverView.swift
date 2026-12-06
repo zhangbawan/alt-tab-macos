@@ -43,7 +43,7 @@ class TileOverView: FlippedView {
     func updateHover(at screenPoint: CGPoint) {
         guard let scrollView, !scrollView.isCurrentlyScrolling, !TilesView.hasMarkedText(), !ContextMenuEvents.isMenuOpen else { return }
         let location = convert(TilesPanel.shared.convertPoint(fromScreen: screenPoint), from: nil)
-        let newTarget = SearchDiscoveryHint.shared.contains(screenPoint) ? nil : findTarget(location)
+        let newTarget = findTarget(location)
         if let target = newTarget ?? previousTarget {
             let statusFrame = target.convert(target.statusIcons.frame, to: superview)
             if statusFrame.contains(location) {

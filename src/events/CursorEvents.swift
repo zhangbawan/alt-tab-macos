@@ -16,7 +16,6 @@ class CursorEvents {
     private static var mouseDownTarget: NSView?
     private static weak var mouseDownWindow: Window?
     private static var mouseDownInsideSearchField = false
-    private static var searchHintClick = SearchDiscoveryPolicy.Click()
     /// true once the tap has observed a leftMouseDown since the switcher showed (reset per gesture and on
     /// each show). A drag from another app started before the switcher showed, so its down was never seen —
     /// that is how `handleLeftMouseUp` recognizes a drop's up and yields it (see `DragAndDropResolver`).
@@ -29,7 +28,6 @@ class CursorEvents {
         if let moveTap { CGEvent.tapEnable(tap: moveTap, enable: enabled) }
         if enabled {
             sawLeftMouseDown = false // fresh session: a drag in flight when we show has no down we saw
-            searchHintClick = SearchDiscoveryPolicy.Click()
         }
         if let eventTap {
             CGEvent.tapEnable(tap: eventTap, enable: enabled)
@@ -80,10 +78,6 @@ class CursorEvents {
         let screenPoint = cgEvent.unflippedLocation
         mouseDownTarget = nil
         mouseDownWindow = nil
-        if searchHintClick.begin(inside: SearchDiscoveryHint.shared.contains(screenPoint)) {
-            mouseDownInsideSearchField = false
-            return Unmanaged.passUnretained(cgEvent)
-        }
         if TilesView.hasMarkedText() || ContextMenuEvents.isMenuOpen { return Unmanaged.passUnretained(cgEvent) }
         let point = TilesPanel.shared.convertPoint(fromScreen: screenPoint)
         if isPointerInsideSearchField(point) {
@@ -105,10 +99,6 @@ class CursorEvents {
         let sawDown = sawLeftMouseDown
         sawLeftMouseDown = false
         let screenPoint = cgEvent.unflippedLocation
-        if searchHintClick.end(inside: SearchDiscoveryHint.shared.contains(screenPoint)) {
-            mouseDownTarget = nil
-            return Unmanaged.passUnretained(cgEvent)
-        }
         // a drag from another app ends with a leftMouseUp whose matching down we never saw (it happened
         // before the switcher showed). Don't swallow it, or the drop never concludes and the file stays
         // stuck on the cursor — whether released on a tile, the padding around the tiles, or outside the
@@ -161,7 +151,7 @@ class CursorEvents {
         let screenPoint = cgEvent.unflippedLocation
         let point = TilesPanel.shared.convertPoint(fromScreen: screenPoint)
         let overlay = TilesView.thumbnailOverView
-        if isPointerInsideUi(point), !SearchDiscoveryHint.shared.contains(screenPoint),
+        if isPointerInsideUi(point),
            cgEvent.getIntegerValueField(.mouseEventButtonNumber) == 2,
            let target = overlay.findTarget(overlay.convert(point, from: nil)),
            let window = target.window_ {

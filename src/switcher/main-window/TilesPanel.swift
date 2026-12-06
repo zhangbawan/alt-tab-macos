@@ -2,11 +2,6 @@ import Cocoa
 
 class TilesPanel: NSPanel, SwitcherAuxiliarySurface {
     override var canBecomeKey: Bool { true }
-    override func accessibilityChildren() -> [Any]? {
-        let children = super.accessibilityChildren() ?? []
-        guard let hint = SearchDiscoveryHint.shared.accessibilityGroup else { return children }
-        return children + [hint]
-    }
     static var maxPossibleThumbnailSize = NSSize.zero
     static var maxPossibleAppIconSize = NSSize.zero
     static var shared: TilesPanel!
@@ -58,7 +53,6 @@ class TilesPanel: NSPanel, SwitcherAuxiliarySurface {
         }
         // prevent further AppKit work
         TilesView.clearNeedsLayout()
-        SearchDiscoveryHint.shared.refreshAfterVisibleWork()
     }
 
 
@@ -150,7 +144,6 @@ class TilesPanel: NSPanel, SwitcherAuxiliarySurface {
 
     private func beginOrderOut() {
         MainThreadStall.step()
-        SearchDiscoveryHint.shared.cancel()
         TilesView.clearNeedsLayout()
     }
 
@@ -176,7 +169,6 @@ class TilesPanel: NSPanel, SwitcherAuxiliarySurface {
             guard let session, SwitcherSession.current === session, session.gridIsPresented else { return }
             TilesView.scrollView.flashScrollers()
         }
-        SearchDiscoveryHint.shared.switcherShown()
     }
 
     static func maxThumbnailsWidth(_ screen: NSScreen = NSScreen.preferred) -> CGFloat {
