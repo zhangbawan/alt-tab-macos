@@ -389,6 +389,9 @@
 		5CC019000000000000000101 /* CaptureDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC019000000000000000100 /* CaptureDiscovery.swift */; };
 		5CC019000000000000000102 /* CaptureDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC019000000000000000100 /* CaptureDiscovery.swift */; };
 		5CC019000000000000000202 /* CaptureDiscoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC019000000000000000200 /* CaptureDiscoveryTests.swift */; };
+		5CC020000000000000000101 /* StageManagerCaptureTrim.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC020000000000000000100 /* StageManagerCaptureTrim.swift */; };
+		5CC020000000000000000102 /* StageManagerCaptureTrim.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC020000000000000000100 /* StageManagerCaptureTrim.swift */; };
+		5CC020000000000000000202 /* StageManagerCaptureTrimTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC020000000000000000200 /* StageManagerCaptureTrimTests.swift */; };
 		AA2026092800000000000002 /* PermissionCheckRetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026092800000000000001 /* PermissionCheckRetry.swift */; };
 		AA2026092800000000000003 /* PermissionCheckRetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026092800000000000001 /* PermissionCheckRetry.swift */; };
 		AA2026092800000000000005 /* PermissionCheckRetryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026092800000000000004 /* PermissionCheckRetryTests.swift */; };
@@ -801,6 +804,8 @@
 		5CC018000000000000000200 /* CoalescedWorkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoalescedWorkTests.swift; sourceTree = "<group>"; };
 		5CC019000000000000000100 /* CaptureDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureDiscovery.swift; sourceTree = "<group>"; };
 		5CC019000000000000000200 /* CaptureDiscoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureDiscoveryTests.swift; sourceTree = "<group>"; };
+		5CC020000000000000000100 /* StageManagerCaptureTrim.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StageManagerCaptureTrim.swift; sourceTree = "<group>"; };
+		5CC020000000000000000200 /* StageManagerCaptureTrimTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StageManagerCaptureTrimTests.swift; sourceTree = "<group>"; };
 		AA2026092800000000000001 /* PermissionCheckRetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionCheckRetry.swift; sourceTree = "<group>"; };
 		AA2026092800000000000004 /* PermissionCheckRetryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionCheckRetryTests.swift; sourceTree = "<group>"; };
 		AA2026092800000000000011 /* AnchoredPopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnchoredPopover.swift; sourceTree = "<group>"; };
@@ -905,6 +910,8 @@
 				5F04852D2F09AC9700235D4A /* WindowCaptureEvents.swift */,
 				5CC019000000000000000200 /* CaptureDiscoveryTests.swift */,
 				5CC019000000000000000100 /* CaptureDiscovery.swift */,
+				5CC020000000000000000100 /* StageManagerCaptureTrim.swift */,
+				5CC020000000000000000200 /* StageManagerCaptureTrimTests.swift */,
 				D04BA4A621A8A15660F973C1 /* KeyboardEvents.swift */,
 				BF0C8643F524515224BF1618 /* KeyboardEventsTestable.swift */,
 				BF0C8A11E7C34D2190AB4401 /* ModifierReleaseLog.swift */,
@@ -1980,6 +1987,8 @@
 				5CC018000000000000000202 /* CoalescedWorkTests.swift in Sources */,
 				5CC019000000000000000102 /* CaptureDiscovery.swift in Sources */,
 				5CC019000000000000000202 /* CaptureDiscoveryTests.swift in Sources */,
+				5CC020000000000000000102 /* StageManagerCaptureTrim.swift in Sources */,
+				5CC020000000000000000202 /* StageManagerCaptureTrimTests.swift in Sources */,
 				5EA8E110000000000000F203 /* SchedulingPolicy.swift in Sources */,
 				5EA8E110000000000000F212 /* SchedulingPolicyTests.swift in Sources */,
 				5EA8E110000000000000DA03 /* DragAndDropResolver.swift in Sources */,
@@ -2279,6 +2288,7 @@
 				BF0C8A2F6E4C85A7D9B63B12 /* Throttler.swift in Sources */,
 				5CC018000000000000000101 /* CoalescedWork.swift in Sources */,
 				5CC019000000000000000101 /* CaptureDiscovery.swift in Sources */,
+				5CC020000000000000000101 /* StageManagerCaptureTrim.swift in Sources */,
 				5EA8E110000000000000F202 /* SchedulingPolicy.swift in Sources */,
 				AA0C8A100000000000000001 /* AXCallScheduler.swift in Sources */,
 				AA0C8A1000000000000000B1 /* CGSCallScheduler.swift in Sources */,

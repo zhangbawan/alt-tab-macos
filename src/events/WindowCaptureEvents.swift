@@ -1,4 +1,5 @@
 import Cocoa
+import OSLog
 import ScreenCaptureKit
 
 @available(macOS 14.0, *)
@@ -295,8 +296,11 @@ class WindowCaptureScreenshots {
 }
 
 class WindowCaptureScreenshotsPrivateApi {
+    private static let stageManagerLog = OSLog(subsystem: "com.lwouis.alt-tab-macos", category: "capture")
+
     static func oneTimeScreenshots(_ eligibleWindows: [Window], _ source: RefreshCausedBy, prioritizedIds: Set<CGWindowID>? = nil) {
         let prioritized = prioritizedIds ?? []
+        let stageManagerOn = WindowThumbnails.isStageManagerEnabled
         // iterate prioritized windows first so they enqueue (and grab queue slots) ahead of the rest
         let sorted = eligibleWindows.sorted { a, b in
             let aPri = a.cgWindowId.map { prioritized.contains($0) } ?? false
@@ -306,13 +310,28 @@ class WindowCaptureScreenshotsPrivateApi {
         for window in sorted {
             guard let wid = window.cgWindowId else { continue }
             let isPrioritized = prioritized.contains(wid)
+            let isParkedInStageManager = stageManagerOn && WindowThumbnails.isParkedOffscreenInStageManager(window)
+            let winFrame = window.frame
             Applications.screenshotThrottler.throttleOrProceed(key: "capture-wid-\(wid)", queue: BackgroundWork.screenshotsQueue, priority: isPrioritized ? .high : .normal) { [weak window] in
                 guard source != .refreshOnlyThumbnailsAfterShowUi || SwitcherSession.isActive else { return }
-                guard let wid = window?.cgWindowId, let cgImage = oneTimeCapture(wid) else { return }
+                guard window != nil, let cgImage = oneTimeCapture(wid) else { return }
+                let trimmed = StageManagerCaptureTrim.trimIfTopLeftMiniature(cgImage)
+                let isMiniature = trimmed.wasTrimmed || isParkedInStageManager
+                if stageManagerOn {
+                    let frameStr = winFrame.map { "\(Int($0.origin.x)),\(Int($0.origin.y)),\(Int($0.width))x\(Int($0.height))" } ?? "nil"
+                    let opaqueStr = trimmed.opaquePixelRect.map { "\(Int($0.origin.x)),\(Int($0.origin.y)),\(Int($0.width))x\(Int($0.height))" } ?? "nil"
+                    os_log(.info, log: stageManagerLog,
+                           "SM capture wid=%u parked=%{public}@ frame=%{public}@ raw=%dx%d opaque=%{public}@ trimmed=%{public}@ out=%dx%d",
+                           wid, isParkedInStageManager ? "1" : "0", frameStr,
+                           cgImage.width, cgImage.height, opaqueStr,
+                           trimmed.wasTrimmed ? "1" : "0", trimmed.image.width, trimmed.image.height)
+                }
                 guard source != .refreshOnlyThumbnailsAfterShowUi || SwitcherSession.isActive else { return }
                 DispatchQueue.main.async { [weak window] in
                     guard source != .refreshOnlyThumbnailsAfterShowUi || SwitcherSession.isActive else { return }
-                    window?.refreshThumbnail(.cgImage(cgImage), nil)
+                    window?.refreshThumbnail(.cgImage(trimmed.image), nil,
+                        isStageManagerMiniature: isMiniature,
+                        fullPixelSize: trimmed.wasTrimmed ? trimmed.fullPixelSize : nil)
                 }
             }
         }

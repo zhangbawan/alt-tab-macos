@@ -578,14 +578,29 @@ class TileView: FlippedView {
     }
 
     /// Under Stage Manager, WindowServer shrinks inactive-stage windows to small off-screen strip bounds
-    /// (e.g. 137×103) while `CGSHWCaptureWindowList(..., .fullSize)` captures the full window contents.
-    /// Prefer the captured image's logical size whenever it materially exceeds the reported bounds so
-    /// `TileGridLayout.thumbnailSize` scales it to fill the tile instead of keeping it at 1:1 strip size.
+    /// (e.g. 137×103) while `CGSHWCaptureWindowList(..., .fullSize)` captures a full-size canvas (trimmed
+    /// to its opaque miniature when parked). Prefer the full canvas logical size whenever it materially
+    /// exceeds the reported bounds so `TileGridLayout.thumbnailSize` scales it to fill the tile.
     static func thumbnailLayoutSize(_ window: Window, _ thumbnail: CALayerContents) -> CGSize? {
         let areaSize = window.thumbnailArea?.size
-        if WindowThumbnails.usesPrivateCaptureApi, let pixelSize = thumbnail.size(),
+        if WindowThumbnails.usesPrivateCaptureApi,
+           let pixelSize = thumbnail.size(),
            pixelSize.width > 0, pixelSize.height > 0 {
             let scale = max(WindowThumbnails.captureScaleFactor(window), 1)
+            if window.thumbnailIsStageManagerMiniature {
+                // Scale trimmed/parked Stage Manager miniatures up to full canvas scale while preserving
+                // the captured image's own aspect ratio, so `TileGridLayout.thumbnailSize` fills the tile
+                // box cleanly without stretching or shrinking to 1:1.
+                let refPixelSize = window.stageManagerFullPixelSize ?? CGSize(
+                    width: thumbnailLimit().width * scale,
+                    height: thumbnailLimit().height * scale
+                )
+                let scaleUp = max(1.0, refPixelSize.width / pixelSize.width, refPixelSize.height / pixelSize.height)
+                return CGSize(
+                    width: (pixelSize.width * scaleUp / scale).rounded(),
+                    height: (pixelSize.height * scaleUp / scale).rounded()
+                )
+            }
             let logicalCaptureSize = CGSize(width: (pixelSize.width / scale).rounded(),
                 height: (pixelSize.height / scale).rounded())
             if areaSize == nil || logicalCaptureSize.width > areaSize!.width * 1.1

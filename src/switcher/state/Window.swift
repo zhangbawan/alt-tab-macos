@@ -38,6 +38,10 @@ class Window {
     var trackingSource = WindowTrackingSource.accessibility
     /// The pixels are shell-owned; `tracked.hasThumbnail` is the reducer's view of them, so it mirrors this.
     var thumbnail: CALayerContents? { didSet { tracked.hasThumbnail = thumbnail != nil } }
+    /// True when `thumbnail` came from a cropped Stage Manager strip miniature rather than a full-res active capture.
+    var thumbnailIsStageManagerMiniature = false
+    /// Uncropped full canvas pixel size recorded when `thumbnail` was trimmed from a Stage Manager strip frame.
+    var stageManagerFullPixelSize: CGSize?
     /// The screen area `thumbnail` shows, when its capture reported one (`CaptureArea`): a sheet hanging past
     /// the window makes it larger than `frame`. Read `thumbnailArea`, which falls back to the frame.
     var capturedArea: CGRect?
@@ -245,11 +249,17 @@ class Window {
         WindowElementAcquisition.element(for: wid, pid: pid, route: .otherSpaceViaBruteForce)
     }
 
-    func refreshThumbnail(_ screenshot: CALayerContents, _ area: CGRect?) {
+    func refreshThumbnail(_ screenshot: CALayerContents, _ area: CGRect?,
+                          isStageManagerMiniature: Bool = false, fullPixelSize: CGSize? = nil) {
+        // Never overwrite an already-captured full-res active-stage screenshot with a degraded
+        // Stage Manager strip miniature.
+        if isStageManagerMiniature && thumbnail != nil && !thumbnailIsStageManagerMiniature { return }
         // a frame the OS drew mid-animation is much smaller than this window: keep the previous thumbnail,
         // stale but correct, while another capture is asked for (`WindowThumbnails.acceptCapture`)
         guard WindowThumbnails.acceptCapture(self, screenshot) else { return }
         thumbnail = screenshot
+        thumbnailIsStageManagerMiniature = isStageManagerMiniature
+        stageManagerFullPixelSize = isStageManagerMiniature ? fullPixelSize : nil
         capturedArea = area
         guard SwitcherSession.current?.gridIsPresented == true, shouldShowTheUser else { return }
         if let shownArea = thumbnailArea, let view = TilesView.tileDisplaying(self) {

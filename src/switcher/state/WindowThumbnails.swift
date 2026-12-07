@@ -19,6 +19,16 @@ enum WindowThumbnails {
         return true
     }
 
+    /// True when Stage Manager is active and the window's Quartz top-left frame does not intersect any
+    /// active display (WindowServer parks inactive-stage windows off-screen, e.g. at x = -307).
+    static func isParkedOffscreenInStageManager(_ window: Window) -> Bool {
+        guard isStageManagerEnabled, let frame = window.frame,
+              frame.width > 0, frame.height > 0 else { return false }
+        let displayIds = NSScreen.screens.compactMap { $0.number() }
+        guard !displayIds.isEmpty else { return false }
+        return !displayIds.contains { CGDisplayBounds($0).intersects(frame) }
+    }
+
     static func previewSelectedIfNeeded() {
         if let session = SwitcherSession.current, ScreenRecordingPermission.status == .granted
                && Preferences.effectivePreviewSelectedWindow(session.shortcutIndex)
@@ -174,11 +184,18 @@ enum WindowThumbnails {
                // which must run even when the switcher is closed and background capture is off.
                && (Preferences.captureWindowsInBackground || SwitcherSession.isActive || force) else { return }
         var eligibleWindows = [Window]()
+        let stageManagerOn = isStageManagerEnabled
         for window in windows {
             if !window.isWindowlessApp, let cgWindowId = window.cgWindowId, cgWindowId != CGWindowID(bitPattern: -1),
                // mid-restore-animation the OS draws the window scaled down; `deferCaptureUntilRestoreEnds`
                // takes the one capture that matters once it is over
                !restoringWids.contains(cgWindowId) {
+                // While parked off-screen in the Stage Manager strip, macOS only provides degraded strip miniatures;
+                // skip re-capturing if we already hold a full-resolution capture from when the window was active.
+                if stageManagerOn, window.thumbnail != nil, !window.thumbnailIsStageManagerMiniature,
+                   isParkedOffscreenInStageManager(window) {
+                    continue
+                }
                 eligibleWindows.append(window)
             }
         }
