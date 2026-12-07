@@ -19,14 +19,24 @@ enum WindowThumbnails {
         return true
     }
 
-    /// True when Stage Manager is active and the window's Quartz top-left frame does not intersect any
-    /// active display (WindowServer parks inactive-stage windows off-screen, e.g. at x = -307).
+    /// Thread-safe check whether a Quartz top-left WindowServer bounds rect lies completely outside all active displays.
+    static func isBoundsParkedOffscreen(_ bounds: CGRect) -> Bool {
+        guard bounds.width > 0, bounds.height > 0 else { return false }
+        var displayCount: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &displayCount) == .success, displayCount > 0 else { return false }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+        guard CGGetActiveDisplayList(displayCount, &displays, &displayCount) == .success else { return false }
+        return !displays.prefix(Int(displayCount)).contains { CGDisplayBounds($0).intersects(bounds) }
+    }
+
+    /// True when Stage Manager is active and the window's WindowServer bounds do not intersect any active
+    /// display (AX `window.frame` keeps reporting the un-parked desktop frame, while WindowServer moves
+    /// inactive-stage windows off-screen to X = -307..-527).
     static func isParkedOffscreenInStageManager(_ window: Window) -> Bool {
-        guard isStageManagerEnabled, let frame = window.frame,
-              frame.width > 0, frame.height > 0 else { return false }
-        let displayIds = NSScreen.screens.compactMap { $0.number() }
-        guard !displayIds.isEmpty else { return false }
-        return !displayIds.contains { CGDisplayBounds($0).intersects(frame) }
+        guard isStageManagerEnabled, let wid = window.cgWindowId else { return false }
+        let bounds = WindowSurfaceInventory.raw(wid)?.bounds ?? window.frame
+        guard let bounds else { return false }
+        return isBoundsParkedOffscreen(bounds)
     }
 
     static func previewSelectedIfNeeded() {

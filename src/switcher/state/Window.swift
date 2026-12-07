@@ -267,6 +267,7 @@ class Window {
                 let layoutSize = TileView.thumbnailLayoutSize(self, screenshot) ?? shownArea.size
                 let thumbnailSize = TileView.thumbnailSize(layoutSize, false)
                 let newSize = thumbnailSize.width != view.thumbnail.frame.width || thumbnailSize.height != view.thumbnail.frame.height
+                view.thumbnail.contentsGravity = .resize
                 view.thumbnail.updateContents(screenshot, thumbnailSize)
                 // if the thumbnail size has changed, we need to refresh the open UI
                 if newSize {

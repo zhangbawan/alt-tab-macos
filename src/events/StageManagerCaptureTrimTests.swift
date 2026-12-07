@@ -45,8 +45,9 @@ final class StageManagerCaptureTrimTests: XCTestCase {
         // Simulate a 1280x1024 full canvas with only a 205x162 Stage Manager miniature at top-left
         let img = makeTestImage(canvas: CGSize(width: 1280, height: 1024),
                                 opaqueTopLeftRect: CGRect(x: 0, y: 0, width: 205, height: 162))
-        let result = StageManagerCaptureTrim.trimIfTopLeftMiniature(img)
+        let result = StageManagerCaptureTrim.trimIfMiniature(img)
         XCTAssertTrue(result.wasTrimmed)
+        XCTAssertFalse(result.isBlank)
         XCTAssertEqual(result.fullPixelSize, CGSize(width: 1280, height: 1024))
         XCTAssertEqual(result.image.width, 205, accuracy: 8)
         XCTAssertEqual(result.image.height, 162, accuracy: 8)
@@ -54,26 +55,34 @@ final class StageManagerCaptureTrimTests: XCTestCase {
         XCTAssertGreaterThan(alphaAt(result.image, x: result.image.width / 2, y: result.image.height / 2), 200)
     }
 
+    func testTrimsLowerLeftStripStageManagerMiniature() {
+        // Real macOS 26.1 Stage Manager strip capture: 1280x1328 canvas with 94x167 miniature at (15, 1042)
+        let img = makeTestImage(canvas: CGSize(width: 1280, height: 1328),
+                                opaqueTopLeftRect: CGRect(x: 15, y: 1042, width: 94, height: 167))
+        let result = StageManagerCaptureTrim.trimIfMiniature(img)
+        XCTAssertTrue(result.wasTrimmed)
+        XCTAssertFalse(result.isBlank)
+        XCTAssertEqual(result.image.width, 94, accuracy: 12)
+        XCTAssertEqual(result.image.height, 167, accuracy: 12)
+        XCTAssertGreaterThan(alphaAt(result.image, x: result.image.width / 2, y: result.image.height / 2), 200)
+    }
+
     func testLeavesFullSizeWindowUntouched() {
         let img = makeTestImage(canvas: CGSize(width: 1280, height: 1024),
                                 opaqueTopLeftRect: CGRect(x: 20, y: 20, width: 1240, height: 984))
-        let result = StageManagerCaptureTrim.trimIfTopLeftMiniature(img)
+        let result = StageManagerCaptureTrim.trimIfMiniature(img)
         XCTAssertFalse(result.wasTrimmed)
+        XCTAssertFalse(result.isBlank)
         XCTAssertEqual(result.image.width, 1280)
         XCTAssertEqual(result.image.height, 1024)
     }
 
-    func testLeavesCenteredNonTopLeftContentUntouched() {
-        let img = makeTestImage(canvas: CGSize(width: 1000, height: 1000),
-                                opaqueTopLeftRect: CGRect(x: 350, y: 350, width: 300, height: 300))
-        let result = StageManagerCaptureTrim.trimIfTopLeftMiniature(img)
-        XCTAssertFalse(result.wasTrimmed)
-    }
-
-    func testLeavesFullyTransparentImageUntouched() {
+    func testDetectsFullyTransparentBlankImage() {
         let img = makeTestImage(canvas: CGSize(width: 400, height: 300),
                                 opaqueTopLeftRect: .zero)
-        let result = StageManagerCaptureTrim.trimIfTopLeftMiniature(img)
+        let result = StageManagerCaptureTrim.trimIfMiniature(img)
         XCTAssertFalse(result.wasTrimmed)
+        XCTAssertTrue(result.isBlank)
+        XCTAssertNil(result.opaquePixelRect)
     }
 }

@@ -310,22 +310,44 @@ class WindowCaptureScreenshotsPrivateApi {
         for window in sorted {
             guard let wid = window.cgWindowId else { continue }
             let isPrioritized = prioritized.contains(wid)
-            let isParkedInStageManager = stageManagerOn && WindowThumbnails.isParkedOffscreenInStageManager(window)
-            let winFrame = window.frame
+            let hasFullResCache = window.thumbnail != nil && !window.thumbnailIsStageManagerMiniature
             Applications.screenshotThrottler.throttleOrProceed(key: "capture-wid-\(wid)", queue: BackgroundWork.screenshotsQueue, priority: isPrioritized ? .high : .normal) { [weak window] in
                 guard source != .refreshOnlyThumbnailsAfterShowUi || SwitcherSession.isActive else { return }
-                guard window != nil, let cgImage = oneTimeCapture(wid) else { return }
-                let trimmed = StageManagerCaptureTrim.trimIfTopLeftMiniature(cgImage)
-                let isMiniature = trimmed.wasTrimmed || isParkedInStageManager
+                guard window != nil else { return }
+                let wsBounds = stageManagerOn ? liveWindowServerBounds(wid) : nil
+                let isParked = wsBounds.map { WindowThumbnails.isBoundsParkedOffscreen($0) } ?? false
+                // Live off-main WindowServer check catches Stage Manager parking even before the inventory refreshes.
+                if isParked && hasFullResCache { return }
+                // On macOS 26 with Stage Manager, `.fullSize` on parked strip windows renders the strip miniature
+                // at its screen-space Y inside a full canvas (and produces a 100% blank image when Y exceeds the
+                // window's logical height). Capture parked windows without `.fullSize` first; fall back if blank.
+                var usedFullSize = !isParked
+                var cgImage = oneTimeCapture(wid, fullSize: usedFullSize)
+                var trimmed = cgImage.map { StageManagerCaptureTrim.trimIfMiniature($0) }
+                if stageManagerOn && (trimmed == nil || trimmed?.isBlank == true) {
+                    usedFullSize = !usedFullSize
+                    if let fallbackImage = oneTimeCapture(wid, fullSize: usedFullSize) {
+                        let fallbackTrimmed = StageManagerCaptureTrim.trimIfMiniature(fallbackImage)
+                        if !fallbackTrimmed.isBlank {
+                            cgImage = fallbackImage
+                            trimmed = fallbackTrimmed
+                        }
+                    }
+                }
+                guard let cgImage, let trimmed else { return }
                 if stageManagerOn {
-                    let frameStr = winFrame.map { "\(Int($0.origin.x)),\(Int($0.origin.y)),\(Int($0.width))x\(Int($0.height))" } ?? "nil"
+                    let boundsStr = wsBounds.map { "\(Int($0.origin.x)),\(Int($0.origin.y)),\(Int($0.width))x\(Int($0.height))" } ?? "nil"
                     let opaqueStr = trimmed.opaquePixelRect.map { "\(Int($0.origin.x)),\(Int($0.origin.y)),\(Int($0.width))x\(Int($0.height))" } ?? "nil"
                     os_log(.info, log: stageManagerLog,
-                           "SM capture wid=%u parked=%{public}@ frame=%{public}@ raw=%dx%d opaque=%{public}@ trimmed=%{public}@ out=%dx%d",
-                           wid, isParkedInStageManager ? "1" : "0", frameStr,
+                           "SM capture wid=%u parked=%{public}@ fullSize=%{public}@ wsBounds=%{public}@ raw=%dx%d opaque=%{public}@ blank=%{public}@ trimmed=%{public}@ out=%dx%d",
+                           wid, isParked ? "1" : "0", usedFullSize ? "1" : "0", boundsStr,
                            cgImage.width, cgImage.height, opaqueStr,
-                           trimmed.wasTrimmed ? "1" : "0", trimmed.image.width, trimmed.image.height)
+                           trimmed.isBlank ? "1" : "0", trimmed.wasTrimmed ? "1" : "0",
+                           trimmed.image.width, trimmed.image.height)
                 }
+                // Never replace a thumbnail (or app icon placeholder) with a 100% transparent blank frame.
+                if stageManagerOn && trimmed.isBlank { return }
+                let isMiniature = trimmed.wasTrimmed || isParked || !usedFullSize
                 guard source != .refreshOnlyThumbnailsAfterShowUi || SwitcherSession.isActive else { return }
                 DispatchQueue.main.async { [weak window] in
                     guard source != .refreshOnlyThumbnailsAfterShowUi || SwitcherSession.isActive else { return }
@@ -337,16 +359,30 @@ class WindowCaptureScreenshotsPrivateApi {
         }
     }
 
-    private static func oneTimeCapture(_ wid: CGWindowID) -> CGImage? {
+    private static func liveWindowServerBounds(_ wid: CGWindowID) -> CGRect? {
+        guard let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, wid) as? [[String: Any]],
+              let dict = info.first,
+              let boundsDict = dict[kCGWindowBounds as String] as? NSDictionary else {
+            return nil
+        }
+        var rect = CGRect.zero
+        guard CGRectMakeWithDictionaryRepresentation(boundsDict, &rect) else { return nil }
+        return rect
+    }
+
+    private static func oneTimeCapture(_ wid: CGWindowID, fullSize: Bool = true) -> CGImage? {
         guard !ActiveWindowCaptures.isTerminating, !ScreenLockEvents.isScreenLocked else { return nil }
         // we use CGSHWCaptureWindowList because it can screenshot minimized windows, which CGWindowListCreateImage can't
         var windowId_ = wid
+        let options: CGSWindowCaptureOptions = fullSize
+            ? [.ignoreGlobalClipShape, .bestResolution, .fullSize]
+            : [.ignoreGlobalClipShape, .bestResolution]
         // Synchronous, so it was already bounded by the 8-wide `screenshotsQueue`; through the same gate
         // anyway, so in-flight captures have ONE accounting whichever path took them.
         var list = [CGImage]()
         ActiveWindowCaptures.runSync {
             guard !ActiveWindowCaptures.isTerminating, !ScreenLockEvents.isScreenLocked else { return }
-            list = CGSHWCaptureWindowList(CGS_CONNECTION, &windowId_, 1, [.ignoreGlobalClipShape, .bestResolution, .fullSize]).takeRetainedValue() as! [CGImage]
+            list = CGSHWCaptureWindowList(CGS_CONNECTION, &windowId_, 1, options).takeRetainedValue() as! [CGImage]
         }
         return list.first
     }
