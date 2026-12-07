@@ -3,6 +3,22 @@ import Cocoa
 /// Off-main-thread screenshot capture for window thumbnails, plus the
 /// "preview the selected window" overlay shown next to the switcher panel.
 enum WindowThumbnails {
+    private static let windowManagerDefaults = UserDefaults(suiteName: "com.apple.WindowManager")
+
+    /// Stage Manager shrinks inactive-stage windows to off-screen strip bounds (e.g. x=-307, 137×103).
+    /// On macOS 26+, ScreenCaptureKit fails display lookup on those off-screen bounds and `replayd`
+    /// drops or clips captures; `CGSHWCaptureWindowList` with `.fullSize` bypasses the strip transform.
+    static var isStageManagerEnabled: Bool {
+        windowManagerDefaults?.bool(forKey: "GloballyEnabled") == true
+    }
+
+    static var usesPrivateCaptureApi: Bool {
+        if #available(macOS 26.0, *) {
+            return isStageManagerEnabled
+        }
+        return true
+    }
+
     static func previewSelectedIfNeeded() {
         if let session = SwitcherSession.current, ScreenRecordingPermission.status == .granted
                && Preferences.effectivePreviewSelectedWindow(session.shortcutIndex)
@@ -108,9 +124,9 @@ enum WindowThumbnails {
     static func isPartialFrame(_ window: Window, _ contents: CALayerContents, fullRes: Bool) -> Bool {
         // Only the ScreenCaptureKit path is judged: there the capture is configured with the exact pixel size
         // we expect back, so a smaller frame is the OS's own admission that it drew a partial one. Below
-        // macOS 26 captures go through `CGSHWCaptureWindowList`, which sizes its output itself — there is no
-        // exact expectation to compare against, and a wrong one would loop every capture through the retries.
-        guard #available(macOS 26.0, *) else { return false }
+        // macOS 26 (and when Stage Manager routes through `CGSHWCaptureWindowList`), the private API sizes its
+        // output itself — there is no exact expectation to compare against.
+        guard !usesPrivateCaptureApi else { return false }
         guard let size = window.size, let actual = contents.size(),
               let expected = capturePixelSize(size, captureScaleFactor(window), fullRes)
         else { return false }
@@ -171,7 +187,7 @@ enum WindowThumbnails {
         // teardown (-[SCStreamManager serverDidDisconnect], a top crash in 11.3.0) and macOS 15 hits the bugs
         // in #5190 (https://github.com/lwouis/alt-tab-macos/issues/5190). Apple rewrote ScreenCaptureKit's
         // internals for macOS 26, so we only use it there; everything older captures via CGSHWCaptureWindowList.
-        if #available(macOS 26.0, *) {
+        if #available(macOS 26.0, *), !usesPrivateCaptureApi {
             WindowCaptureScreenshots.oneTimeScreenshots(eligibleWindows, source, prioritizedIds: prioritizedIds)
         } else {
             WindowCaptureScreenshotsPrivateApi.oneTimeScreenshots(eligibleWindows, source, prioritizedIds: prioritizedIds)
@@ -181,10 +197,10 @@ enum WindowThumbnails {
     /// Fetch just-in-time full-resolution Preview frames for the selected window and its ±2 cycling
     /// neighbors (so quick Tab presses land on a sharp Preview). Frames go to the session's capped cache,
     /// not `Window.thumbnail`, and die with the session. Called on show and on every selection move; the
-    /// cache and the per-wid throttler keep re-requests cheap. No-op below macOS 26, where
-    /// CGSHWCaptureWindowList always captures full-size, so `Window.thumbnail` is already sharp.
+    /// cache and the per-wid throttler keep re-requests cheap. No-op when using CGSHWCaptureWindowList,
+    /// which always captures full-size so `Window.thumbnail` is already sharp.
     static func fetchPreviewFrames() {
-        guard #available(macOS 26.0, *), let session = SwitcherSession.current,
+        guard #available(macOS 26.0, *), !usesPrivateCaptureApi, let session = SwitcherSession.current,
               ScreenRecordingPermission.status == .granted, !ScreenLockEvents.isScreenLocked,
               Preferences.effectivePreviewSelectedWindow(session.shortcutIndex) else { return }
         let missingIds = Windows.selectedNeighborhoodIds().filter { !session.hasPreviewFrame($0) && !restoringWids.contains($0) }

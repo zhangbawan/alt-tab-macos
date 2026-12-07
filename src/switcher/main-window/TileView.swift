@@ -577,8 +577,27 @@ class TileView: FlippedView {
         return windowTitle ?? ""
     }
 
+    /// Under Stage Manager, WindowServer shrinks inactive-stage windows to small off-screen strip bounds
+    /// (e.g. 137×103) while `CGSHWCaptureWindowList(..., .fullSize)` captures the full window contents.
+    /// Prefer the captured image's logical size whenever it materially exceeds the reported bounds so
+    /// `TileGridLayout.thumbnailSize` scales it to fill the tile instead of keeping it at 1:1 strip size.
+    static func thumbnailLayoutSize(_ window: Window, _ thumbnail: CALayerContents) -> CGSize? {
+        let areaSize = window.thumbnailArea?.size
+        if WindowThumbnails.usesPrivateCaptureApi, let pixelSize = thumbnail.size(),
+           pixelSize.width > 0, pixelSize.height > 0 {
+            let scale = max(WindowThumbnails.captureScaleFactor(window), 1)
+            let logicalCaptureSize = CGSize(width: (pixelSize.width / scale).rounded(),
+                height: (pixelSize.height / scale).rounded())
+            if areaSize == nil || logicalCaptureSize.width > areaSize!.width * 1.1
+                || logicalCaptureSize.height > areaSize!.height * 1.1 {
+                return logicalCaptureSize
+            }
+        }
+        return areaSize
+    }
+
     static func thumbnailSource(_ window: Window) -> TileGridLayout.Source {
-        if window.thumbnail != nil { return .init(size: window.thumbnailArea?.size, isIcon: false) }
+        if let thumbnail = window.thumbnail { return .init(size: thumbnailLayoutSize(window, thumbnail), isIcon: false) }
         let reserve = ThumbnailPlaceholderLayout.reservesWindowGeometry(window.size, screenRecordingGranted: ScreenRecordingPermission.status == .granted)
         return .init(size: reserve ? window.size : window.icon?.size(), isIcon: !reserve)
     }

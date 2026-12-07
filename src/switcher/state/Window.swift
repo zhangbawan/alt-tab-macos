@@ -254,7 +254,8 @@ class Window {
         guard SwitcherSession.current?.gridIsPresented == true, shouldShowTheUser else { return }
         if let shownArea = thumbnailArea, let view = TilesView.tileDisplaying(self) {
             if !view.thumbnail.isHidden {
-                let thumbnailSize = TileView.thumbnailSize(shownArea.size, false)
+                let layoutSize = TileView.thumbnailLayoutSize(self, screenshot) ?? shownArea.size
+                let thumbnailSize = TileView.thumbnailSize(layoutSize, false)
                 let newSize = thumbnailSize.width != view.thumbnail.frame.width || thumbnailSize.height != view.thumbnail.frame.height
                 view.thumbnail.updateContents(screenshot, thumbnailSize)
                 // if the thumbnail size has changed, we need to refresh the open UI
